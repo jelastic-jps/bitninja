@@ -112,6 +112,9 @@ globals:
   backupConfig: bitninja.sysctl.conf.backup
   bitninja_label: BitNinja Service
   minCloudlets: 4
+  installChannel: frequent
+  autoUpdateChannel: noUpdate
+  AutoUpdateConfig: /var/lib/bitninja-reliable-auto-update/main.json
 
 onAfterStart: 
     updateLicenses: renew
@@ -133,16 +136,14 @@ onAfterClone:
     
 onAfterRedeployContainer[${targetNodes.nodeGroup}]:
   - cmd [${targetNodes.nodeGroup}]: |-
-      yum -y remove bitninja-repo; rm -f /etc/yum.repos.d/BitNinja.repo
-      if grep -q 'AlmaLinux' /etc/system-release; then 
-          yum install -y initscripts libxcrypt-compat && \
-          rpm -Uvh http://rpm.bitninja.io/1.0/noarch/bitninja-repo-1.0-1.noarch.rpm && \
-          sed -i 's|baseurl=.*|baseurl=http://rpm.bitninja.io/8/$basearch|g' /etc/yum.repos.d/BitNinja.repo;
-      else 
-          rpm -Uvh http://rpm.bitninja.io/1.0/noarch/bitninja-repo-1.0-1.noarch.rpm;
+      if grep -q 'AlmaLinux' /etc/system-release; then
+          yum install -y initscripts libxcrypt-compat
       fi
-      yum -y install bitninja && service bitninja restart
+      yum -y remove bitninja-repo; rm -f /etc/yum.repos.d/BitNinja.repo /etc/yum.repos.d/bitninja.repo
+      curl https://get.bitninja.io/install.sh | /bin/bash -s - --updateChannel=${globals.installChannel} -y
     user: root
+  - disableAutoUpdate
+  - restartBitNinja
   - disableIPForwarding
   - makeLogsVisible
 
@@ -282,13 +283,33 @@ actions:
     user: root
 
   installAgent:
-    cmd [${this.id}]: |-
-      yum -y remove bitninja-repo; rm -f /etc/yum.repos.d/BitNinja.repo
-      curl https://get.bitninja.io/install.sh | /bin/bash -s - --license_key='${this.licenseKey}' -y --serverConfigurationMetadata='{"label": "${targetNodes.nodeType}", "provider": "jelastic" }' --environmentSpecification='{"nodeGroup": "${targetNodes.nodeGroup}", "environmentName": "${env.name}", "environmentDomain": "${env.domain}" }'
-    user: root
+    - cmd [${this.id}]: |-
+        yum -y remove bitninja-repo; rm -f /etc/yum.repos.d/BitNinja.repo /etc/yum.repos.d/bitninja.repo
+        curl https://get.bitninja.io/install.sh | /bin/bash -s - --license_key='${this.licenseKey}' --updateChannel=${globals.installChannel} -y --serverConfigurationMetadata='{"label": "${targetNodes.nodeType}", "provider": "jelastic" }' --environmentSpecification='{"nodeGroup": "${targetNodes.nodeGroup}", "environmentName": "${env.name}", "environmentDomain": "${env.domain}" }'
+      user: root
+    - disableAutoUpdate: ${this.id}
 
+  # Agent is updated only on demand. RAU empties bitninja.repo on the
+  # "No Updates" channel, so the Frequent repo (same content as install.sh
+  # writes) is restored before the upgrade; automatic updates stay disabled.
   updateAgent:
-    cmd [group]: yum -y install bitninja; service bitninja restart
+    - cmd [group]: |-
+        printf '%s\n' '[bitninja-beta]' 'name=BitNinja Server Security (Frequent)' 'baseurl=http://rpm-beta.bitninja.io/$releasever/$basearch' 'gpgcheck=0' 'enabled=1' > /etc/yum.repos.d/bitninja.repo
+        for pkg in bitninja bitninja-waf3 bitninja-reliable-auto-update; do
+            rpm -q "$pkg" >/dev/null 2>&1 && yum -y upgrade "$pkg"
+        done
+        exit 0
+      user: root
+    - disableAutoUpdate
+    - restartBitNinja
+
+  # Switch bitninja-reliable-auto-update to the "No Updates" channel
+  # so the agent is not upgraded automatically.
+  disableAutoUpdate:
+    cmd [${this:group}]: |-
+      [ -f ${globals.AutoUpdateConfig} ] || { echo "${globals.AutoUpdateConfig} not found"; exit 0; }
+      sed -i -z -E 's/("versionType"[[:space:]]*:[[:space:]]*\[)[^]]*\]/\1"${globals.autoUpdateChannel}"]/' ${globals.AutoUpdateConfig}
+      service bitninja-reliable-auto-update restart || true
     user: root
 
   enableInitScript:
