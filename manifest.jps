@@ -254,9 +254,8 @@ actions:
     - manageLicenses: ${this:}
     - forEach(license:response.licenses):
         cmd [${@license.id}]: |-
-          curl -fsSL "${baseUrl}/scripts/agent.sh" -o /tmp/bitninja-agent.sh || exit 1
-          bash /tmp/bitninja-agent.sh renew --license-key='${@license.licenseKey}'; rc=$?
-          rm -f /tmp/bitninja-agent.sh; exit $rc
+          wget --tries=3 --waitretry=5 --retry-connrefused --timeout=30 -qO /tmp/jelastic-agent.sh ${baseUrl}/scripts/agent.sh
+          bash /tmp/jelastic-agent.sh renew --license-key='${@license.licenseKey}'
         user: root
 
   deleteLicenses:
