@@ -9,7 +9,8 @@
 # Description: Commands:
 #   wait                       - wait until the agent and its modules are up
 #   restart                    - restart the agent until its modules are up
-#   renew --license-key=<key>  - wait for the agent started on boot, provision
+#   renew --license-key=<key>  - when the key differs from the provisioned one,
+#                                wait for the agent started on boot, provision
 #                                the license key and restart the agent.
 #                                Restarting the agent while it is still spawning
 #                                its modules after boot may leave them dead (JE-67543).
@@ -17,6 +18,7 @@
 
 COMMAND="$1"; shift;
 WAF3_DIR="/etc/bitninja/WAF3"
+LICENSE_FILE="/etc/bitninja/license-v2.json"
 WAIT_TIMEOUT=300
 WAIT_INTERVAL=10
 RESTART_ATTEMPTS=2
@@ -68,8 +70,14 @@ function restartAgent() {
   return 1;
 }
 
+# Prints the license key the agent is provisioned with.
+function currentLicenseKey() {
+  grep -oE '"license"[[:space:]]*:[[:space:]]*"[^"]*"' $LICENSE_FILE 2>/dev/null | sed -E 's/.*"([^"]*)"$/\1/';
+}
+
 function renewLicense() {
   [[ -z $LICENSE_KEY ]] && { echo "License key is not set" >&2; return 1; }
+  [[ $(currentLicenseKey) == "$LICENSE_KEY" ]] && { echo "License key is unchanged, the agent is not restarted"; return 0; }
   waitAgent;
   bitninja-config --provision-key="$LICENSE_KEY" || return 1;
   restartAgent;
