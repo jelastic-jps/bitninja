@@ -247,10 +247,42 @@ actions:
     - if (${quota.firewall.enabled}):
         denyFirewallPorts
 
+  # Used by onAfterStart only. The boot start of bitninja.service must finish
+  # spawning its modules before the agent is restarted, otherwise IpFilter,
+  # WAF3 and AntiFlood may never start (JE-67543).
   updateLicenses:
     - manageLicenses: ${this:}
     - forEach(license:response.licenses):
-        cmd [${@license.id}]: bitninja-config --provision-key='${@license.licenseKey}' && service bitninja restart
+        cmd [${@license.id}]: |-
+          # Prints the modules that are expected but not running (empty when all are up).
+          missingModules() {
+              local status mods m missing=""
+              status=$(timeout 60 bitninjacli --status-all 2>/dev/null | tr -d '\n')
+              mods="IpFilter"
+              [ -e /etc/bitninja/WAF3 ] && mods="$mods WAF3"
+              for m in $mods; do
+                  echo "$status" | grep -Eq "\"$m\"[[:space:]]*:[[:space:]]*[^n[:space:]]" || missing="$missing $m"
+              done
+              echo $missing
+          }
+          # Waits up to $1 seconds for the agent and its modules, polling every $2 seconds.
+          waitForModules() {
+              local deadline=$(( $(date +%s) + $1 ))
+              while :; do
+                  systemctl is-active --quiet bitninja && [ -z "$(missingModules)" ] && return 0
+                  [ $(date +%s) -ge $deadline ] && return 1
+                  sleep $2
+              done
+          }
+          waitForModules 300 10 || echo "WARN: BitNinja agent is not fully up after the boot start, missing: $(missingModules)"
+          bitninja-config --provision-key='${@license.licenseKey}' || exit 1
+          systemctl restart bitninja
+          waitForModules 300 10 && exit 0
+          echo "WARN: BitNinja modules are missing after the restart: $(missingModules); restarting the agent again"
+          systemctl restart bitninja
+          waitForModules 300 10 && exit 0
+          echo "BitNinja modules did not start after the environment start: $(missingModules)" >&2
+          exit 1
         user: root
 
   deleteLicenses:
