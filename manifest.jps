@@ -247,18 +247,16 @@ actions:
     - if (${quota.firewall.enabled}):
         denyFirewallPorts
 
-  # Used by onAfterStart only. The boot start of bitninja.service must finish
-  # spawning its modules before the agent is restarted, otherwise IpFilter,
-  # WAF3 and AntiFlood may never start (JE-67543). The renew runs in a transient
-  # systemd unit, so the hook does not wait for the agent; its log is in
-  # journalctl -u jelastic-bitninja-renew.
+  # Used by onAfterStart only. Restarting the agent while the boot start still
+  # spawns its modules may leave IpFilter, WAF3 and AntiFlood dead (JE-67543),
+  # so the agent is restarted only when the license key has changed.
   updateLicenses:
     - manageLicenses: ${this:}
     - forEach(license:response.licenses):
         cmd [${@license.id}]: |-
-          wget --tries=3 --waitretry=5 --retry-connrefused --timeout=30 -qO /tmp/jelastic-agent.sh ${baseUrl}/scripts/agent.sh
-          systemctl stop jelastic-bitninja-renew 2>/dev/null; systemctl reset-failed jelastic-bitninja-renew 2>/dev/null
-          systemd-run --unit=jelastic-bitninja-renew --collect bash /tmp/jelastic-agent.sh renew --license-key='${@license.licenseKey}'
+          k='${@license.licenseKey}'; f=/etc/bitninja/.jelastic-provisioned-key
+          [ -s /etc/bitninja/license-v2.json ] && [ "$(cat $f 2>/dev/null)" = "$k" ] && exit 0
+          bitninja-config --provision-key="$k" && echo "$k" > $f && service bitninja restart
         user: root
 
   deleteLicenses:
