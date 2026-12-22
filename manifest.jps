@@ -247,16 +247,16 @@ actions:
     - if (${quota.firewall.enabled}):
         denyFirewallPorts
 
-  # Used by onAfterStart only. Restarting the agent while the boot start still
-  # spawns its modules may leave IpFilter, WAF3 and AntiFlood dead (JE-67543),
-  # so the agent is restarted only when the license key has changed.
+  # Used by onAfterStart only. The agent reads the license status only at its
+  # start and skips IpFilter, WAF3, AntiFlood and other modules while it is
+  # inactive after onBeforeStop terminate (JE-67543), so it is restarted in the
+  # background once the renewed license is active (at most 5 minutes).
   updateLicenses:
     - manageLicenses: ${this:}
     - forEach(license:response.licenses):
         cmd [${@license.id}]: |-
-          k='${@license.licenseKey}'; f=/etc/bitninja/.jelastic-provisioned-key
-          [ -s /etc/bitninja/license-v2.json ] && [ "$(cat $f 2>/dev/null)" = "$k" ] && exit 0
-          bitninja-config --provision-key="$k" && echo "$k" > $f && service bitninja restart
+          bitninja-config --provision-key='${@license.licenseKey}'
+          systemd-run --collect bash -c 'for i in $(seq 30); do bitninjacli --licenseinfo | grep -q inactive || break; sleep 10; done; systemctl restart bitninja'
         user: root
 
   deleteLicenses:
