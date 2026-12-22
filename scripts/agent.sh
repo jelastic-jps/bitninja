@@ -20,6 +20,8 @@ COMMAND="$1"; shift;
 WAF3_DIR="/etc/bitninja/WAF3"
 LICENSE_FILE="/etc/bitninja/license-v2.json"
 WAIT_TIMEOUT=300
+# A healthy boot start brings the modules up in ~150 s; a longer wait only delays the recovery restart
+BOOT_WAIT_TIMEOUT=180
 WAIT_INTERVAL=10
 RESTART_ATTEMPTS=2
 
@@ -42,9 +44,9 @@ function missingModules() {
   echo $missing;
 }
 
-# Waits up to WAIT_TIMEOUT seconds for the agent and its modules.
+# Waits up to $1 (default WAIT_TIMEOUT) seconds for the agent and its modules.
 function waitForModules() {
-  local deadline=$(( $(date +%s) + WAIT_TIMEOUT ));
+  local deadline=$(( $(date +%s) + ${1:-$WAIT_TIMEOUT} ));
   while :; do
     systemctl is-active --quiet bitninja && [[ -z $(missingModules) ]] && return 0;
     [[ $(date +%s) -ge $deadline ]] && return 1;
@@ -53,7 +55,7 @@ function waitForModules() {
 }
 
 function waitAgent() {
-  waitForModules && return 0;
+  waitForModules $1 && return 0;
   echo "WARN: BitNinja agent is not fully up, missing: $(missingModules)";
   return 1;
 }
@@ -78,7 +80,7 @@ function currentLicenseKey() {
 function renewLicense() {
   [[ -z $LICENSE_KEY ]] && { echo "License key is not set" >&2; return 1; }
   [[ $(currentLicenseKey) == "$LICENSE_KEY" ]] && { echo "License key is unchanged, the agent is not restarted"; return 0; }
-  waitAgent;
+  waitAgent $BOOT_WAIT_TIMEOUT;
   bitninja-config --provision-key="$LICENSE_KEY" || return 1;
   restartAgent;
 }
