@@ -250,13 +250,13 @@ actions:
   # Used by onAfterStart only. The agent reads the license status only at its
   # start and skips IpFilter, WAF3, AntiFlood and other modules while it is
   # inactive after onBeforeStop terminate (JE-67543), so it is restarted in the
-  # background once the renewed license is active (at most 10 minutes).
+  # background once the renewed license is active (at most 15 minutes).
   updateLicenses:
     - manageLicenses: ${this:}
     - forEach(license:response.licenses):
         cmd [${@license.id}]: |-
           bitninja-config --provision-key='${@license.licenseKey}'
-          systemd-run --collect bash -c 'for i in $(seq 60); do bitninjacli --licenseinfo | grep -q inactive || break; sleep 10; done; systemctl restart bitninja'
+          systemd-run --collect bash -c 'for i in $(seq 90); do bitninjacli --licenseinfo | grep -q inactive || break; sleep 10; done; systemctl restart bitninja'
         user: root
 
   deleteLicenses:
